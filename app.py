@@ -53,7 +53,9 @@ def transcribe(audio, p):
     wav = audio.with_suffix(".wav")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(audio), "-ar", "16000", "-ac", "1", str(wav)], check=True)
     duur = (wav.stat().st_size - 44) / 32000  # 16 kHz, 16 bit, mono
-    proc = subprocess.Popen(["whisper-cli", "-m", str(model), "-f", str(wav), "-l", "nl"],
+    # -mc 0: geen eerdere tekst als context. Anders herhaalt Whisper na een lied of stilte één zin tot het eind van de dienst.
+    # (VAD zou muziek overslaan, maar verschuift dan begintijden soms minuten; slecht voor het knippen.)
+    proc = subprocess.Popen(["whisper-cli", "-m", str(model), "-f", str(wav), "-l", "nl", "-mc", "0"],
                             stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     segs = []
     for line in proc.stdout:  # whisper-cli print elk segment zodra het klaar is
