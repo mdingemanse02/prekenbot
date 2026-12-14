@@ -13,6 +13,14 @@ docker compose up -d --build
 
 Open <http://localhost:8080> en druk op **Start**. Na een herstart staat hij op pauze.
 
+### Portainer
+
+**Stacks → Add stack → Repository**, URL `https://github.com/mdingemanse02/prekenbot`, compose path `docker-compose.yml`.
+Zet onder **Environment variables**:
+
+- `OLLAMA_API_KEY` = je key
+- `DATA_DIR` = absoluut pad op de host, bijv. `/srv/prekenbot` (een relatief pad belandt in Portainers eigen stackmap)
+
 ## Data (`./data`)
 
 | Pad | Inhoud |

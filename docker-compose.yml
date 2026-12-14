@@ -4,7 +4,7 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ./data:/data
+      - ${DATA_DIR:-./data}:/data
     environment:
       OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
     restart: unless-stopped
