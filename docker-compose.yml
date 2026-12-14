@@ -1,0 +1,12 @@
+services:
+  prekenbot:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+    restart: unless-stopped
+    # NVIDIA-GPU (vele malen sneller transcriberen): haal het # weg
+    # gpus: all

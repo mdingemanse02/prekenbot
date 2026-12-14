@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prekenbot</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1f2328; --muted:#6b7280; --line:#e5e3de; --accent:#2f6f5e; --dl:#3b6ea8; --err:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { position:sticky; top:0; z-index:1; display:flex; gap:12px; align-items:center; padding:14px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0 12px 0 0; }
+  #status { color:var(--muted); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #summary { color:var(--muted); font-variant-numeric:tabular-nums; }
+  button { font:inherit; padding:7px 16px; border-radius:6px; border:1px solid var(--line); background:var(--card); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.45; cursor:default; }
+  main { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:16px; padding:24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .card h2 { font-size:15px; margin:0 0 2px; }
+  .meta { color:var(--muted); font-size:13px; margin-bottom:12px; min-height:1.4em; }
+  .label { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin:8px 0 3px; font-variant-numeric:tabular-nums; }
+  .bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; }
+  .bar > div { height:100%; transition:width .4s; }
+  .dl > div { background:var(--dl); }
+  .proc > div { background:var(--accent); }
+  .steps { display:flex; gap:4px; margin-top:10px; }
+  .steps span { flex:1; text-align:center; font-size:11px; padding:3px 0; border-radius:4px; background:var(--line); color:var(--muted); }
+  .steps .done { background:#d8eae4; color:var(--accent); }
+  .steps .active { background:var(--accent); color:#fff; }
+  .err { color:var(--err); font-size:13px; margin-top:10px; word-break:break-word; }
+  .empty { color:var(--muted); padding:24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Prekenbot</h1>
+  <button id="start" class="primary" onclick="post('start')">Start</button>
+  <button id="pause" onclick="post('pause')">Pauze</button>
+  <span id="status"></span>
+  <span id="summary"></span>
+</header>
+<main id="cards"><p class="empty">Nog geen preken gevonden. Druk op Start om de playlist te scannen.</p></main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pct = n => Math.max(0, Math.min(100, n || 0)).toFixed(0);
+
+async function post(action) { await fetch('/api/' + action, {method: 'POST'}); refresh(); }
+
+function card(p, steps) {
+  const done = p.status === 'klaar';
+  const step = done ? steps.length : (p.step ?? -1);       // -1 = nog niet begonnen
+  const dl = done || step > 0 ? 100 : p.dl;
+  const proc = done || step > 1 ? 100 : step === 1 ? p.proc : 0;
+  const meta = [p.datum, p.dominee, p.lengte_min && p.lengte_min + ' min'].filter(Boolean).join(' · ');
+  const chips = steps.slice(1).map((s, i) =>
+    `<span class="${step > i + 1 ? 'done' : step === i + 1 ? 'active' : ''}">${s}</span>`).join('');
+  return `<article class="card">
+    <h2>${esc(p.titel)}</h2>
+    <div class="meta">${esc(meta)}</div>
+    <div class="label"><span>Download</span><span>${pct(dl)}%</span></div>
+    <div class="bar dl"><div style="width:${pct(dl)}%"></div></div>
+    <div class="label"><span>Verwerking</span><span>${pct(proc)}%</span></div>
+    <div class="bar proc"><div style="width:${pct(proc)}%"></div></div>
+    <div class="steps">${chips}</div>
+    ${p.status === 'fout' && p.step === undefined ? `<div class="err">Fout: ${esc(p.fout)}</div>` : ''}
+  </article>`;
+}
+
+async function refresh() {
+  try {
+    const s = await (await fetch('/api/state')).json();
+    $('start').disabled = s.running;
+    $('pause').disabled = !s.running;
+    $('status').textContent = s.running ? s.status : 'Gepauzeerd';
+    const klaar = s.preken.filter(p => p.status === 'klaar').length;
+    $('summary').textContent = s.preken.length ? `${klaar} / ${s.preken.length} klaar` : '';
+    if (s.preken.length) $('cards').innerHTML = s.preken.map(p => card(p, s.steps)).join('');
+  } catch { $('status').textContent = 'Geen verbinding met de container'; }
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
