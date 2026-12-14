@@ -1,7 +1,7 @@
 # Prekenbot
 
 Haalt de diensten van 2026 uit [deze playlist](https://www.youtube.com/playlist?list=PLdwFs-_0GKSG6Yxw0eGpluUo7-wUpsqKR),
-transcribeert ze met Whisper `large-v3`, laat `deepseek-v4.1-flash` (Ollama cloud) bepalen waar de preek begint en eindigt,
+transcribeert ze met Whisper `large-v3` (whisper.cpp, op de GPU via Vulkan), laat `deepseek-v4.1-flash` (Ollama cloud) bepalen waar de preek begint en eindigt,
 knipt de preek uit de audio en slaat alles op in SQLite.
 
 ## Starten
@@ -42,8 +42,14 @@ na een ontbrekende API-key hoeft alleen de analyse over. Elk uur wordt de playli
 ## Instellingen (env)
 
 `OLLAMA_API_KEY`, `OLLAMA_MODEL` (`deepseek-v4.1-flash`), `OLLAMA_HOST` (`https://ollama.com`),
-`WHISPER_MODEL` (`large-v3`), `WHISPER_DEVICE` (`auto`), `YEAR` (`2026`), `PLAYLIST`.
+`WHISPER_MODEL` (`large-v3`), `YEAR` (`2026`), `PLAYLIST`.
 
-Zonder GPU is `large-v3` traag: reken op enkele uren per dienst, dus ruim een week voor heel 2026.
-Met een NVIDIA-GPU (zet `gpus: all` aan in `docker-compose.yml`) is het een paar minuten per dienst.
-`WHISPER_MODEL=large-v3-turbo` is een veel snellere middenweg, iets minder nauwkeurig.
+## GPU
+
+Whisper draait via Vulkan, dus ook op oudere AMD-kaarten (RX 400/500, Vega, RX 5000) waar ROCm niet werkt,
+en op Intel en NVIDIA. De compose-file geeft `/dev/dri` door; haal dat weg op een server zonder videokaart,
+dan draait het (traag, uren per dienst) op de CPU. In de containerlog zie je bij de start van een transcriptie
+`ggml_vulkan: Found 1 Vulkan devices` als de kaart gevonden is.
+
+Kaart met 4 GB geheugen? Zet `WHISPER_MODEL=large-v3-q5_0` (past wel, nauwelijks minder nauwkeurig).
+`large-v3-turbo` is een stuk sneller en iets minder nauwkeurig.

@@ -1,4 +1,4 @@
-import functools, json, os, re, sqlite3, subprocess, threading, time, traceback, urllib.request
+import json, os, re, signal, sqlite3, subprocess, threading, time, traceback, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -33,12 +33,43 @@ with db() as c:
         status TEXT, fout TEXT)""")  # status: nieuw | fout | klaar | skip (niet uit YEAR)
 
 
-@functools.cache
-def model():
-    from faster_whisper import WhisperModel
-    # "default" = float16 op GPU, float32 op CPU: geen kwantisatie, dus maximale nauwkeurigheid
-    return WhisperModel(WHISPER_MODEL, device=os.environ.get("WHISPER_DEVICE", "auto"),
-                        compute_type="default", download_root=str(DATA / "models"))
+def whisper_model():
+    global status
+    path = DATA / "models" / f"ggml-{WHISPER_MODEL}.bin"
+    if not path.exists():
+        status = f"Whisper-model {WHISPER_MODEL} downloaden (eenmalig, large-v3 is 3 GB)"
+        tmp = path.with_suffix(".part")
+        urllib.request.urlretrieve(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{path.name}", tmp)
+        tmp.rename(path)
+    return path
+
+
+SEGMENT = re.compile(r"\[(\d+):(\d+):([\d.]+) --> (\d+):(\d+):([\d.]+)\]\s*(.*)")
+
+
+def transcribe(audio, p):
+    """whisper.cpp (Vulkan: AMD/Intel/NVIDIA, anders CPU) -> [[start_s, eind_s, tekst], ...]"""
+    model = whisper_model()
+    wav = audio.with_suffix(".wav")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(audio), "-ar", "16000", "-ac", "1", str(wav)], check=True)
+    duur = (wav.stat().st_size - 44) / 32000  # 16 kHz, 16 bit, mono
+    proc = subprocess.Popen(["whisper-cli", "-m", str(model), "-f", str(wav), "-l", "nl"],
+                            stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    segs = []
+    for line in proc.stdout:  # whisper-cli print elk segment zodra het klaar is
+        if not running.is_set():
+            proc.send_signal(signal.SIGSTOP)
+            running.wait()
+            proc.send_signal(signal.SIGCONT)
+        if m := SEGMENT.match(line.strip()):
+            h1, m1, s1, h2, m2, s2, tekst = m.groups()
+            eind = int(h2) * 3600 + int(m2) * 60 + float(s2)
+            segs.append([int(h1) * 3600 + int(m1) * 60 + float(s1), eind, tekst.strip()])
+            p["proc"] = 100 * eind / duur
+    if proc.wait():
+        raise RuntimeError(f"whisper-cli stopte met code {proc.returncode}, zie containerlog")
+    wav.unlink()
+    return segs
 
 
 def scan():
@@ -128,13 +159,7 @@ def process(vid):
 
     tfile = DATA / "transcripts" / f"{vid}.json"
     if not tfile.exists():  # transcriptie is het dure deel: nooit opnieuw doen
-        it, meta = model().transcribe(str(audio), language="nl", vad_filter=True)
-        segs = []
-        for s in it:
-            running.wait()  # pauze tussen segmenten
-            segs.append([round(s.start, 2), round(s.end, 2), s.text.strip()])
-            p["proc"] = 100 * s.end / meta.duration
-        tfile.write_text(json.dumps(segs, ensure_ascii=False), encoding="utf-8")
+        tfile.write_text(json.dumps(transcribe(audio, p), ensure_ascii=False), encoding="utf-8")
     segs = json.loads(tfile.read_text(encoding="utf-8"))
     p.update(proc=100, step=2)
 

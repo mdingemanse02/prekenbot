@@ -7,9 +7,11 @@ services:
       - ${DATA_DIR:-./data}:/data
     environment:
       OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-deepseek-v4.1-flash}
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}
+    devices:
+      - /dev/dri:/dev/dri  # GPU voor Vulkan; weghalen op een server zonder videokaart
     restart: unless-stopped
-    # NVIDIA-GPU (vele malen sneller transcriberen): haal het # weg
-    # gpus: all
 
   cloudflared:
     image: cloudflare/cloudflared:latest
