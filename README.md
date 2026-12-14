@@ -20,6 +20,11 @@ Zet onder **Environment variables**:
 
 - `OLLAMA_API_KEY` = je key
 - `DATA_DIR` = absoluut pad op de host, bijv. `/srv/prekenbot` (een relatief pad belandt in Portainers eigen stackmap)
+- `TUNNEL_TOKEN` = token van je Cloudflare-tunnel
+
+In Cloudflare Zero Trust (Networks → Tunnels → je tunnel → Public hostname) zet je de service op `http://prekenbot:8080`.
+De pagina heeft geen login en iedereen met de URL kan op Start/Pauze drukken: zet er een
+Cloudflare Access-applicatie op dezelfde hostname voor (Access → Applications, bijv. alleen jouw e-mailadres).
 
 ## Data (`./data`)
 
