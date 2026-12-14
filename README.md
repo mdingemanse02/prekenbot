@@ -11,7 +11,7 @@ cp .env.example .env        # vul OLLAMA_API_KEY in (ollama.com/settings/keys)
 docker compose up -d --build
 ```
 
-Open <http://localhost:8080> en druk op **Start**. Na een herstart staat hij op pauze.
+Open <http://localhost:8585> en druk op **Start**. Na een herstart staat hij op pauze.
 
 ### Portainer
 
@@ -42,7 +42,7 @@ na een ontbrekende API-key hoeft alleen de analyse over. Elk uur wordt de playli
 ## Instellingen (env)
 
 `OLLAMA_API_KEY`, `OLLAMA_MODEL` (`deepseek-v4.1-flash`), `OLLAMA_HOST` (`https://ollama.com`),
-`WHISPER_MODEL` (`large-v3`), `YEAR` (`2026`), `PLAYLIST`.
+`PORT` (`8585`), `WHISPER_MODEL` (`large-v3`), `YEAR` (`2026`), `PLAYLIST`.
 
 ## GPU
 

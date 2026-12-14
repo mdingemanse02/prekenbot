@@ -2,7 +2,7 @@ services:
   prekenbot:
     build: .
     ports:
-      - "8080:8080"
+      - "${PORT:-8585}:8080"
     volumes:
       - ${DATA_DIR:-./data}:/data
     environment:
