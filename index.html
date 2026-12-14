@@ -12,7 +12,8 @@
   h1 { font-size:18px; margin:0 12px 0 0; }
   #status { color:var(--muted); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #summary { color:var(--muted); font-variant-numeric:tabular-nums; }
-  button { font:inherit; padding:7px 16px; border-radius:6px; border:1px solid var(--line); background:var(--card); cursor:pointer; }
+  a.btn { color:inherit; text-decoration:none; }
+  button, a.btn { font:inherit; padding:7px 16px; border-radius:6px; border:1px solid var(--line); background:var(--card); cursor:pointer; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   button:disabled { opacity:.45; cursor:default; }
   main { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:16px; padding:24px; }
@@ -39,6 +40,7 @@
   <button id="pause" onclick="post('pause')">Pauze</button>
   <span id="status"></span>
   <span id="summary"></span>
+  <a class="btn" href="/transcripten.zip" download>Transcripten (zip)</a>
 </header>
 <main id="cards"><p class="empty">Nog geen preken gevonden. Druk op Start om de playlist te scannen.</p></main>
 <script>

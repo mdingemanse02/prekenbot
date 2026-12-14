@@ -1,4 +1,4 @@
-import json, os, re, signal, sqlite3, subprocess, threading, time, traceback, urllib.request
+import io, json, os, re, signal, sqlite3, subprocess, threading, time, traceback, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -219,6 +219,15 @@ class Handler(BaseHTTPRequestHandler):
                 r.update(live.get(r["video_id"], {}))
             self.reply(json.dumps({"running": running.is_set(), "status": status, "steps": STEPS, "preken": rows}),
                        "application/json")
+        elif self.path == "/transcripten.zip":
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z, db() as c:
+                for vid, datum, titel in c.execute("SELECT video_id, datum, titel FROM preken WHERE status != 'skip'"):
+                    f = DATA / "transcripts" / f"{vid}.json"
+                    if f.exists():
+                        regels = [f"[{hms(s)}] {t}" for s, e, t in json.loads(f.read_text(encoding="utf-8"))]
+                        z.writestr(f"{datum} {re.sub(r'[^\w .,-]', '', titel)}.txt", titel + "\n\n" + "\n".join(regels))
+            self.reply(buf.getvalue(), "application/zip")
         else:
             self.reply(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
 
