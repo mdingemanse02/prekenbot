@@ -122,6 +122,15 @@ def hms(s):
     return time.strftime("%H:%M:%S", time.gmtime(s))
 
 
+def bestandsnaam(titel, datum, dominee):
+    """'ds. C.M. van Loon 2026-02-08 10.00' uit titels als 'Zondag 8 februari 10:00 uur - ds. C.M. van Loon, Leiden'.
+    De livestream start een paar minuten te vroeg, dus de tijd komt uit de titel."""
+    ds = re.search(r"\b((?:ds|dr|prop|prof)\.\s*.+?)(?=\s*(?:,|&| - |$))", titel or "")
+    tijd = re.search(r"(\d{1,2})[:.](\d{2})\s*uur", titel or "")
+    naam = " ".join(filter(None, [ds[1] if ds else dominee or "onbekend", datum, tijd and f"{int(tijd[1]):02d}.{tijd[2]}"]))
+    return re.sub(r"[^\w .,-]", "", naam)
+
+
 def ask_llm(info, segs):
     key = os.environ.get("OLLAMA_API_KEY")
     if not key:
@@ -240,12 +249,17 @@ class Handler(BaseHTTPRequestHandler):
                        "application/json")
         elif self.path == "/transcripten.zip":
             buf = io.BytesIO()
+            namen = set()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z, db() as c:
-                for vid, datum, titel in c.execute("SELECT video_id, datum, titel FROM preken WHERE status != 'skip'"):
+                for vid, datum, titel, dominee in c.execute(
+                        "SELECT video_id, datum, titel, dominee FROM preken WHERE status != 'skip'"):
                     f = DATA / "transcripts" / f"{vid}.json"
                     if f.exists():
+                        naam = bestandsnaam(titel, datum, dominee)
+                        naam += f" {vid}" if naam in namen else ""  # zelfde titel twee keer (herstarte stream)
+                        namen.add(naam)
                         regels = [f"[{hms(s)}] {t}" for s, e, t in json.loads(f.read_text(encoding="utf-8"))]
-                        z.writestr(f"{datum} {re.sub(r'[^\w .,-]', '', titel)}.txt", titel + "\n\n" + "\n".join(regels))
+                        z.writestr(f"{naam}.txt", titel + "\n\n" + "\n".join(regels))
             self.reply(buf.getvalue(), "application/zip")
         else:
             self.reply(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
