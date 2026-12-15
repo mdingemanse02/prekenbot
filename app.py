@@ -1,4 +1,4 @@
-import io, json, os, re, signal, sqlite3, subprocess, threading, time, traceback, urllib.request, zipfile
+import io, json, os, queue, re, signal, sqlite3, subprocess, threading, time, traceback, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -10,6 +10,8 @@ DATA = Path(os.environ.get("DATA", "/data"))
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "https://ollama.com")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "deepseek-v4.1-flash")
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
+# Naast de GPU transcribeert een tweede whisper op de processor (0 = uit); 4 threads blijven over voor de GPU-whisper.
+CPU_THREADS = int(os.environ.get("CPU_THREADS") or max((os.cpu_count() or 4) - 4, 0))
 STEPS = ["Downloaden", "Transcriberen", "Analyseren", "Knippen", "Opslaan"]
 
 for d in ("audio", "transcripts", "preken", "models"):
@@ -17,7 +19,9 @@ for d in ("audio", "transcripts", "preken", "models"):
 
 running = threading.Event()  # start = set, pauze = clear
 status = "Gepauzeerd, druk op Start"
-live = {}  # video_id -> {"dl": %, "step": index in STEPS, "proc": %}
+live = {}  # video_id -> {"dl": %, "step": index in STEPS, "proc": %, "dev": "GPU"|"CPU"}
+todo = queue.Queue()  # video_ids voor de verwerkers
+model_lock = threading.Lock()
 
 
 def db():
@@ -36,11 +40,13 @@ with db() as c:
 def whisper_model():
     global status
     path = DATA / "models" / f"ggml-{WHISPER_MODEL}.bin"
-    if not path.exists():
-        status = f"Whisper-model {WHISPER_MODEL} downloaden (eenmalig, 1,6 à 3 GB)"
-        tmp = path.with_suffix(".part")
-        urllib.request.urlretrieve(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{path.name}", tmp)
-        tmp.rename(path)
+    with model_lock:  # beide verwerkers willen het tegelijk
+        if not path.exists():
+            status = f"Whisper-model {WHISPER_MODEL} downloaden (eenmalig, 1,6 à 3 GB)"
+            tmp = path.with_suffix(".part")
+            urllib.request.urlretrieve(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{path.name}", tmp)
+            tmp.rename(path)
+            status = "Bezig met verwerken"
     return path
 
 
@@ -55,8 +61,10 @@ def transcribe(audio, p):
     duur = (wav.stat().st_size - 44) / 32000  # 16 kHz, 16 bit, mono
     # -mc 0: geen eerdere tekst als context. Anders herhaalt Whisper na een lied of stilte één zin tot het eind van de dienst.
     # (VAD zou muziek overslaan, maar verschuift dan begintijden soms minuten; slecht voor het knippen.)
-    proc = subprocess.Popen(["whisper-cli", "-m", str(model), "-f", str(wav), "-l", "nl", "-mc", "0"],
-                            stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    cmd = ["whisper-cli", "-m", str(model), "-f", str(wav), "-l", "nl", "-mc", "0"]
+    if p["dev"] == "CPU":  # lagere prioriteit, zodat de GPU-whisper niet op de processor hoeft te wachten
+        cmd = ["nice", "-n", "10", *cmd, "-ng", "-t", str(CPU_THREADS)]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     segs = []
     for line in proc.stdout:  # whisper-cli print elk segment zodra het klaar is
         if not running.is_set():
@@ -144,8 +152,8 @@ def sermon_bounds(segs, answer):
     return segs[a][0], segs[b][1], " ".join(t for _, _, t in segs[a:b + 1])
 
 
-def process(vid):
-    p = live[vid] = {"dl": 0, "step": 0, "proc": 0}
+def process(vid, dev):
+    p = live[vid] = {"dl": 0, "step": 0, "proc": 0, "dev": dev}
 
     def hook(d):
         running.wait()  # pauze midden in een download
@@ -185,6 +193,7 @@ def process(vid):
 
 
 def worker():
+    """Scant de playlist, zet wat nog moet in de wachtrij en wacht tot de verwerkers klaar zijn."""
     global status
     while True:
         running.wait()
@@ -194,20 +203,28 @@ def worker():
             traceback.print_exc()
             status = f"Scan mislukt: {e}"
         with db() as c:
-            todo = c.execute("SELECT video_id, titel FROM preken WHERE status IN ('nieuw','fout') ORDER BY datum").fetchall()
-        # ponytail: één video tegelijk; download van de volgende parallel aan transcriptie als het te traag wordt
-        for vid, titel in todo:
-            running.wait()
-            status = f"Bezig met {titel}"
-            try:
-                process(vid)
-            except Exception as e:
-                traceback.print_exc()
-                live.pop(vid, None)
-                with db() as c:
-                    c.execute("UPDATE preken SET status='fout', fout=? WHERE video_id=?", (str(e), vid))
+            for (vid,) in c.execute("SELECT video_id FROM preken WHERE status IN ('nieuw','fout') ORDER BY datum"):
+                todo.put(vid)
+        status = "Bezig met verwerken"
+        todo.join()
         status = "Alles verwerkt, over een uur opnieuw scannen"
         time.sleep(3600)
+
+
+def verwerker(dev):
+    # ponytail: de CPU is trager; aan het eind wacht de GPU soms op de laatste CPU-preek
+    while True:
+        vid = todo.get()
+        running.wait()
+        try:
+            process(vid, dev)
+        except Exception as e:
+            traceback.print_exc()
+            live.pop(vid, None)
+            with db() as c:
+                c.execute("UPDATE preken SET status='fout', fout=? WHERE video_id=?", (str(e), vid))
+        finally:
+            todo.task_done()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -254,5 +271,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=worker, daemon=True).start()
+    for dev in ["GPU", "CPU"] if CPU_THREADS else ["GPU"]:
+        threading.Thread(target=verwerker, args=(dev,), daemon=True).start()
     print("Voortgang op http://localhost:8080", flush=True)
     ThreadingHTTPServer(("", 8080), Handler).serve_forever()

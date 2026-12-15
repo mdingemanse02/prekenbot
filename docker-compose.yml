@@ -10,6 +10,7 @@ services:
       OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-deepseek-v4.1-flash}
       WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
+      CPU_THREADS: ${CPU_THREADS:-}  # leeg = alle threads min 4; 0 = alleen GPU
     devices:
       - /dev/dri:/dev/dri  # GPU voor Vulkan; weghalen op een server zonder videokaart
     restart: unless-stopped

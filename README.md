@@ -42,7 +42,7 @@ na een ontbrekende API-key hoeft alleen de analyse over. Elk uur wordt de playli
 ## Instellingen (env)
 
 `OLLAMA_API_KEY`, `OLLAMA_MODEL` (`deepseek-v4.1-flash`), `OLLAMA_HOST` (`https://ollama.com`),
-`PORT` (`8585`), `WHISPER_MODEL` (`large-v3-turbo`), `YEAR` (`2026`), `PLAYLIST`.
+`PORT` (`8585`), `WHISPER_MODEL` (`large-v3-turbo`), `CPU_THREADS` (alle threads min 4), `YEAR` (`2026`), `PLAYLIST`.
 
 ## GPU
 
@@ -53,3 +53,6 @@ dan draait het (traag, uren per dienst) op de CPU. In de containerlog zie je bij
 
 Kaart met 4 GB geheugen? Zet `WHISPER_MODEL=large-v3-q5_0` (past wel, nauwelijks minder nauwkeurig).
 `WHISPER_MODEL=large-v3` is nauwkeuriger, maar op een RX 580 een stuk trager.
+
+Naast de GPU transcribeert een tweede whisper op de processor, met `CPU_THREADS` threads en lagere prioriteit.
+Op elk kaartje staat of het op de GPU of de CPU loopt. `CPU_THREADS=0` zet dit uit (verstandig zonder videokaart).

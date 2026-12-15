@@ -63,7 +63,7 @@ function card(p, steps) {
     <div class="meta">${esc(meta)}</div>
     <div class="label"><span>Download</span><span>${pct(dl)}%</span></div>
     <div class="bar dl"><div style="width:${pct(dl)}%"></div></div>
-    <div class="label"><span>Verwerking</span><span>${pct(proc)}%</span></div>
+    <div class="label"><span>Verwerking${p.dev ? ' (' + p.dev + ')' : ''}</span><span>${pct(proc)}%</span></div>
     <div class="bar proc"><div style="width:${pct(proc)}%"></div></div>
     <div class="steps">${chips}</div>
     ${p.status === 'fout' && p.step === undefined ? `<div class="err">Fout: ${esc(p.fout)}</div>` : ''}
