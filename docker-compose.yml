@@ -1,6 +1,7 @@
 services:
   prekenbot:
     build: .
+    pull_policy: build  # bij elke (re)deploy opnieuw bouwen; anders draait Portainer het oude image met oude code
     ports:
       - "${PORT:-8585}:8080"
     volumes:
