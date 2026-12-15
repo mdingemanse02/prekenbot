@@ -247,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
                 r.update(live.get(r["video_id"], {}))
             self.reply(json.dumps({"running": running.is_set(), "status": status, "steps": STEPS, "preken": rows}),
                        "application/json")
-        elif self.path == "/transcripten.zip":
+        elif self.path.split("?")[0] == "/transcripten.zip":
             buf = io.BytesIO()
             namen = set()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z, db() as c:
@@ -276,6 +276,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")  # anders serveert Cloudflare/de browser een oude zip
         self.end_headers()
         self.wfile.write(body)
 

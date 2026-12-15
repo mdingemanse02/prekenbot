@@ -40,7 +40,7 @@
   <button id="pause" onclick="post('pause')">Pauze</button>
   <span id="status"></span>
   <span id="summary"></span>
-  <a class="btn" href="/transcripten.zip" download>Transcripten (zip)</a>
+  <a class="btn" href="/transcripten.zip" download="transcripten.zip" onclick="this.href = '/transcripten.zip?' + Date.now()">Transcripten (zip)</a>
 </header>
 <main id="cards"><p class="empty">Nog geen preken gevonden. Druk op Start om de playlist te scannen.</p></main>
 <script>
