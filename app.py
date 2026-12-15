@@ -9,7 +9,7 @@ YEAR = os.environ.get("YEAR", "2026")
 DATA = Path(os.environ.get("DATA", "/data"))
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "https://ollama.com")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "deepseek-v4.1-flash")
-WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "large-v3")
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
 STEPS = ["Downloaden", "Transcriberen", "Analyseren", "Knippen", "Opslaan"]
 
 for d in ("audio", "transcripts", "preken", "models"):
@@ -37,7 +37,7 @@ def whisper_model():
     global status
     path = DATA / "models" / f"ggml-{WHISPER_MODEL}.bin"
     if not path.exists():
-        status = f"Whisper-model {WHISPER_MODEL} downloaden (eenmalig, large-v3 is 3 GB)"
+        status = f"Whisper-model {WHISPER_MODEL} downloaden (eenmalig, 1,6 à 3 GB)"
         tmp = path.with_suffix(".part")
         urllib.request.urlretrieve(f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{path.name}", tmp)
         tmp.rename(path)

@@ -1,7 +1,7 @@
 # Prekenbot
 
 Haalt de diensten van 2026 uit [deze playlist](https://www.youtube.com/playlist?list=PLdwFs-_0GKSG6Yxw0eGpluUo7-wUpsqKR),
-transcribeert ze met Whisper `large-v3` (whisper.cpp, op de GPU via Vulkan), laat `deepseek-v4.1-flash` (Ollama cloud) bepalen waar de preek begint en eindigt,
+transcribeert ze met Whisper `large-v3-turbo` (whisper.cpp, op de GPU via Vulkan), laat `deepseek-v4.1-flash` (Ollama cloud) bepalen waar de preek begint en eindigt,
 knipt de preek uit de audio en slaat alles op in SQLite.
 
 ## Starten
@@ -42,7 +42,7 @@ na een ontbrekende API-key hoeft alleen de analyse over. Elk uur wordt de playli
 ## Instellingen (env)
 
 `OLLAMA_API_KEY`, `OLLAMA_MODEL` (`deepseek-v4.1-flash`), `OLLAMA_HOST` (`https://ollama.com`),
-`PORT` (`8585`), `WHISPER_MODEL` (`large-v3`), `YEAR` (`2026`), `PLAYLIST`.
+`PORT` (`8585`), `WHISPER_MODEL` (`large-v3-turbo`), `YEAR` (`2026`), `PLAYLIST`.
 
 ## GPU
 
@@ -52,4 +52,4 @@ dan draait het (traag, uren per dienst) op de CPU. In de containerlog zie je bij
 `ggml_vulkan: Found 1 Vulkan devices` als de kaart gevonden is.
 
 Kaart met 4 GB geheugen? Zet `WHISPER_MODEL=large-v3-q5_0` (past wel, nauwelijks minder nauwkeurig).
-`large-v3-turbo` is een stuk sneller en iets minder nauwkeurig.
+`WHISPER_MODEL=large-v3` is nauwkeuriger, maar op een RX 580 een stuk trager.
