@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vergaderingen transcriberen</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1f2328; --muted:#6b7280; --line:#e5e3de; --accent:#2f6f5e; --err:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { position:sticky; top:0; z-index:1; display:flex; gap:12px; align-items:center; padding:14px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0; flex:1; }
+  a.btn { color:inherit; text-decoration:none; }
+  button, a.btn, select { font:inherit; padding:7px 16px; border-radius:6px; border:1px solid var(--line); background:var(--card); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  main { max-width:900px; margin:0 auto; padding:24px; display:grid; gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  form { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  input[type=file] { flex:1 1 100%; padding:28px; border:2px dashed var(--line); border-radius:8px; background:var(--bg); cursor:pointer; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .naam { flex:1; min-width:200px; font-weight:600; word-break:break-word; }
+  .meta { color:var(--muted); font-size:13px; font-weight:400; }
+  .label { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin:10px 0 3px; font-variant-numeric:tabular-nums; }
+  .bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; }
+  .bar > div { height:100%; background:var(--accent); transition:width .4s; }
+  .err { color:var(--err); font-size:13px; margin-top:8px; word-break:break-word; }
+  #lijst { display:grid; gap:12px; }
+  .empty { color:var(--muted); }
+  dialog { width:min(900px, 95vw); height:85vh; border:none; border-radius:10px; padding:16px; }
+  dialog[open] { display:flex; flex-direction:column; gap:12px; }
+  dialog h2 { font-size:16px; margin:0; flex:1; word-break:break-word; }
+  textarea { flex:1; width:100%; resize:none; padding:12px; border:1px solid var(--line); border-radius:6px; font:14px/1.5 ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vergaderingen transcriberen</h1>
+  <a class="btn" href="/">Prekenbot</a>
+</header>
+<main>
+  <form id="form" class="card">
+    <input id="file" type="file" accept="audio/*,video/*" multiple required>
+    <label>Taal <select id="taal">
+      <option value="nl">Nederlands</option>
+      <option value="en">Engels</option>
+      <option value="auto">Automatisch</option>
+    </select></label>
+    <button class="primary">Transcriberen</button>
+  </form>
+  <div id="lijst"><p class="empty">Nog geen transcripties.</p></div>
+</main>
+<dialog id="viewer">
+  <div class="row">
+    <h2 id="vtitel"></h2>
+    <button onclick="kopieer()" id="vkopieer">Kopiëren</button>
+    <a class="btn" id="vdl">Download .txt</a>
+    <button onclick="viewer.close()">Sluiten</button>
+  </div>
+  <textarea id="vtekst" readonly></textarea>
+</dialog>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pct = n => Math.max(0, Math.min(100, n || 0)).toFixed(0);
+const naam = id => id.slice(id.indexOf(' ') + 1);
+const txtNaam = id => naam(id).replace(/\.[^.]+$/, '') + '.txt';
+const tekstUrl = id => '/api/tekst?id=' + encodeURIComponent(id);
+const CHUNK = 16 * 2**20;  // ruim onder Cloudflares limiet van 100 MB per request
+let lijst = [], bezig = {}, n = 0, vorige = '';
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const files = [...$('file').files], taal = $('taal').value;
+  $('file').value = '';
+  for (const f of files) await upload(f, taal);
+};
+
+async function upload(f, taal) {
+  const key = n++;
+  bezig[key] = {naam: f.name, pct: 0};
+  render();
+  try {
+    let id = '', off = 0;
+    do {
+      const laatste = off + CHUNK >= f.size;
+      const q = new URLSearchParams({offset: off, ...(id ? {id} : {naam: f.name, taal}), ...(laatste ? {klaar: 1} : {})});
+      const r = await fetch('/api/vergaderingen?' + q, {method: 'POST', body: f.slice(off, off + CHUNK)});
+      if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+      id = (await r.json()).id;
+      off += CHUNK;
+      bezig[key].pct = 100 * Math.min(off, f.size) / (f.size || 1);
+      render();
+    } while (off < f.size);
+  } catch (err) {
+    alert(`Upload van ${f.name} mislukt: ${err.message}`);
+  }
+  delete bezig[key];
+  refresh();
+}
+
+function item(id, s) {
+  const datum = new Date(parseInt(id)).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'});
+  const knoppen = s.status === 'klaar'
+    ? `<button data-act="bekijk">Bekijken</button><a class="btn" href="${tekstUrl(id)}" download="${esc(txtNaam(id))}">Download .txt</a>`
+    : '';
+  const wis = s.status !== 'bezig' ? `<button data-act="wis">Verwijderen</button>` : '';
+  const voortgang = s.status === 'bezig' ? `
+    <div class="label"><span>${s.wacht ? 'Wacht op de videokaart (prekenbot gebruikt hem)' : s.proc ? 'Transcriberen' : 'Voorbereiden'}</span><span>${pct(s.proc)}%</span></div>
+    <div class="bar"><div style="width:${pct(s.proc)}%"></div></div>` : '';
+  return `<article class="card" data-id="${esc(id)}">
+    <div class="row"><div class="naam">${esc(naam(id))} <div class="meta">${datum}</div></div>${knoppen}${wis}</div>
+    ${voortgang}
+    ${s.status === 'fout' ? `<div class="err">Fout: ${esc(s.fout)}</div>` : ''}
+  </article>`;
+}
+
+function render() {
+  const state = JSON.stringify([lijst, bezig]);
+  if (state === vorige) return;  // niet onnodig opnieuw tekenen: knoppen blijven klikbaar
+  vorige = state;
+  const ups = Object.values(bezig).map(u => `<article class="card">
+    <div class="naam">${esc(u.naam)}</div>
+    <div class="label"><span>Uploaden</span><span>${pct(u.pct)}%</span></div>
+    <div class="bar"><div style="width:${pct(u.pct)}%"></div></div>
+  </article>`);
+  const html = ups.concat(lijst.map(s => item(s.id, s))).join('');
+  $('lijst').innerHTML = html || '<p class="empty">Nog geen transcripties.</p>';
+}
+
+$('lijst').onclick = async e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const id = b.closest('[data-id]').dataset.id;
+  if (b.dataset.act === 'bekijk') {
+    $('vtitel').textContent = naam(id);
+    $('vdl').href = tekstUrl(id);
+    $('vdl').download = txtNaam(id);
+    $('vtekst').value = 'Laden…';
+    $('viewer').showModal();
+    $('vtekst').value = await (await fetch(tekstUrl(id))).text();
+  } else if (confirm(`${naam(id)} verwijderen?`)) {
+    await fetch('/api/vergaderingen?id=' + encodeURIComponent(id), {method: 'DELETE'});
+    refresh();
+  }
+};
+
+function kopieer() {
+  const t = $('vtekst');
+  if (navigator.clipboard) navigator.clipboard.writeText(t.value);
+  else { t.select(); document.execCommand('copy'); }  // http zonder TLS heeft geen clipboard-API
+  $('vkopieer').textContent = 'Gekopieerd';
+  setTimeout(() => $('vkopieer').textContent = 'Kopiëren', 1500);
+}
+
+async function refresh() {
+  try { lijst = await (await fetch('/api/vergaderingen')).json(); } catch {}
+  render();
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

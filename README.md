@@ -26,6 +26,14 @@ In Cloudflare Zero Trust (Networks → Tunnels → je tunnel → Public hostname
 De pagina heeft geen login en iedereen met de URL kan op Start/Pauze drukken: zet er een
 Cloudflare Access-applicatie op dezelfde hostname voor (Access → Applications, bijv. alleen jouw e-mailadres).
 
+## Vergaderingen transcriberen
+
+Op <http://localhost:8585/vergaderingen> upload je zelf audio (alles wat ffmpeg leest: m4a, mp3, wav, ogg, video, ...).
+Die gaat door dezelfde Whisper op de videokaart en komt terug als tekst met tijdstempels, om te bekijken, kopiëren of als `.txt` te downloaden.
+Uploads gaan in stukken van 16 MB, dus ook grote bestanden komen door de Cloudflare-tunnel. Er draait één Whisper per apparaat:
+is de GPU-whisper van de prekenbot een dienst aan het transcriberen, dan wacht de upload tot die klaar is (en andersom).
+Na een herstart gaan onafgemaakte transcripties vanzelf verder. Ook hier geldt: zonder Cloudflare Access kan iedereen met de URL de teksten lezen.
+
 ## Data (`./data`)
 
 | Pad | Inhoud |
@@ -35,6 +43,8 @@ Cloudflare Access-applicatie op dezelfde hostname voor (Access → Applications,
 | `audio/` | volledige diensten |
 | `transcripts/` | Whisper-segmenten per dienst (`[start, eind, tekst]`), worden nooit opnieuw gemaakt |
 | `models/` | Whisper-model (~3 GB, eenmalig gedownload) |
+| `vergaderingen/` | teksten van geüploade audio, `<ms>-<taal> <bestandsnaam>.txt` |
+| `uploads/` | geüploade audio tot de transcriptie klaar is, daarna verwijderd |
 
 Rijen met `status = 'skip'` zijn video's van buiten 2026. Mislukte video's (`fout`) worden elke ronde opnieuw geprobeerd;
 na een ontbrekende API-key hoeft alleen de analyse over. Elk uur wordt de playlist opnieuw gescand.
