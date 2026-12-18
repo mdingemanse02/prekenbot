@@ -1,6 +1,7 @@
 import io, json, os, queue, re, signal, sqlite3, subprocess, threading, time, traceback, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import yt_dlp
 
@@ -14,7 +15,8 @@ WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
 CPU_THREADS = int(os.environ.get("CPU_THREADS") or max((os.cpu_count() or 4) - 4, 0))
 STEPS = ["Downloaden", "Transcriberen", "Analyseren", "Knippen", "Opslaan"]
 
-for d in ("audio", "transcripts", "preken", "models"):
+UPLOADS, VERG = DATA / "uploads", DATA / "vergaderingen"  # geüploade audio (tot hij getranscribeerd is) en de teksten
+for d in ("audio", "transcripts", "preken", "models", "uploads", "vergaderingen"):
     (DATA / d).mkdir(parents=True, exist_ok=True)
 
 running = threading.Event()  # start = set, pauze = clear
@@ -22,6 +24,9 @@ status = "Gepauzeerd, druk op Start"
 live = {}  # video_id -> {"dl": %, "step": index in STEPS, "proc": %, "dev": "GPU"|"CPU"}
 todo = queue.Queue()  # video_ids voor de verwerkers
 model_lock = threading.Lock()
+apparaat = {"GPU": threading.Lock(), "CPU": threading.Lock()}  # één whisper per apparaat; uploads gebruiken de GPU
+uploads = {}  # upload-id -> {"status": "bezig" | "fout", "proc": %, "wacht": bool, "fout": tekst}; klaar = .txt in VERG
+ID = re.compile(r"\d+-(nl|en|auto) [\w .,()-]+")  # upload-id: <ms>-<taal> <bestandsnaam>
 
 
 def db():
@@ -53,33 +58,52 @@ def whisper_model():
 SEGMENT = re.compile(r"\[(\d+):(\d+):([\d.]+) --> (\d+):(\d+):([\d.]+)\]\s*(.*)")
 
 
-def transcribe(audio, p):
-    """whisper.cpp (Vulkan: AMD/Intel/NVIDIA, anders CPU) -> [[start_s, eind_s, tekst], ...]"""
+def transcribe(audio, p, taal="nl", pauzeer=True):
+    """whisper.cpp (Vulkan: AMD/Intel/NVIDIA, anders CPU) -> [[start_s, eind_s, tekst], ...]
+    pauzeer: volgt de Start/Pauze-knop van de prekenbot (uploads niet)."""
     model = whisper_model()
-    wav = audio.with_suffix(".wav")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(audio), "-ar", "16000", "-ac", "1", str(wav)], check=True)
-    duur = (wav.stat().st_size - 44) / 32000  # 16 kHz, 16 bit, mono
+    wav = audio.with_name(audio.name + ".16k.wav")  # nooit gelijk aan de input, ook niet bij een .wav-upload
     # -mc 0: geen eerdere tekst als context. Anders herhaalt Whisper na een lied of stilte één zin tot het eind van de dienst.
     # (VAD zou muziek overslaan, maar verschuift dan begintijden soms minuten; slecht voor het knippen.)
-    cmd = ["whisper-cli", "-m", str(model), "-f", str(wav), "-l", "nl", "-mc", "0"]
+    cmd = ["whisper-cli", "-m", str(model), "-f", str(wav), "-l", taal, "-mc", "0"]
     if p["dev"] == "CPU":  # lagere prioriteit, zodat de GPU-whisper niet op de processor hoeft te wachten
         cmd = ["nice", "-n", "10", *cmd, "-ng", "-t", str(CPU_THREADS)]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
-    segs = []
-    for line in proc.stdout:  # whisper-cli print elk segment zodra het klaar is
-        if not running.is_set():
-            proc.send_signal(signal.SIGSTOP)
-            running.wait()
-            proc.send_signal(signal.SIGCONT)
-        if m := SEGMENT.match(line.strip()):
-            h1, m1, s1, h2, m2, s2, tekst = m.groups()
-            eind = int(h2) * 3600 + int(m2) * 60 + float(s2)
-            segs.append([int(h1) * 3600 + int(m1) * 60 + float(s1), eind, tekst.strip()])
-            p["proc"] = 100 * eind / duur
-    if proc.wait():
-        raise RuntimeError(f"whisper-cli stopte met code {proc.returncode}, zie containerlog")
-    wav.unlink()
+    try:
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(audio), "-ar", "16000", "-ac", "1", str(wav)], check=True)
+        duur = (wav.stat().st_size - 44) / 32000  # 16 kHz, 16 bit, mono
+        p["wacht"] = True
+        with apparaat[p["dev"]]:
+            p["wacht"] = False
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+            segs = []
+            for line in proc.stdout:  # whisper-cli print elk segment zodra het klaar is
+                if pauzeer and not running.is_set():
+                    proc.send_signal(signal.SIGSTOP)
+                    running.wait()
+                    proc.send_signal(signal.SIGCONT)
+                if m := SEGMENT.match(line.strip()):
+                    h1, m1, s1, h2, m2, s2, tekst = m.groups()
+                    eind = int(h2) * 3600 + int(m2) * 60 + float(s2)
+                    segs.append([int(h1) * 3600 + int(m1) * 60 + float(s1), eind, tekst.strip()])
+                    p["proc"] = 100 * eind / duur
+            if proc.wait():
+                raise RuntimeError(f"whisper-cli stopte met code {proc.returncode}, zie containerlog")
+    finally:
+        wav.unlink(missing_ok=True)
     return segs
+
+
+def transcribe_upload(id):
+    """Draait in een eigen thread. Resultaat: VERG/<id>.txt, daarna gaat de geüploade audio weg."""
+    p = uploads[id] = {"status": "bezig", "proc": 0, "dev": "GPU"}
+    try:
+        segs = transcribe(UPLOADS / id, p, ID.fullmatch(id)[1], pauzeer=False)
+        (VERG / f"{id}.txt").write_text("\n".join(f"[{hms(s)}] {t}" for s, e, t in segs), encoding="utf-8")
+        (UPLOADS / id).unlink()
+        uploads.pop(id, None)
+    except Exception as e:
+        traceback.print_exc()
+        p.update(status="fout", fout=str(e))
 
 
 def scan():
@@ -238,7 +262,8 @@ def verwerker(dev):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/api/state":
+        u = urlparse(self.path)
+        if u.path == "/api/state":
             with db() as c:
                 rows = [dict(r) for r in c.execute(
                     "SELECT video_id, titel, datum, dominee, lengte_min, status, fout FROM preken "
@@ -247,7 +272,19 @@ class Handler(BaseHTTPRequestHandler):
                 r.update(live.get(r["video_id"], {}))
             self.reply(json.dumps({"running": running.is_set(), "status": status, "steps": STEPS, "preken": rows}),
                        "application/json")
-        elif self.path.split("?")[0] == "/transcripten.zip":
+        elif u.path == "/api/vergaderingen":
+            rows = dict(uploads)
+            rows.update((f.stem, {"status": "klaar"}) for f in VERG.glob("*.txt"))
+            self.reply(json.dumps([{"id": k, **v} for k, v in sorted(rows.items(), reverse=True)]), "application/json")
+        elif u.path == "/api/tekst":
+            id = parse_qs(u.query).get("id", [""])[0]
+            f = VERG / f"{id}.txt"
+            if not ID.fullmatch(id) or not f.exists():
+                return self.send_error(404)
+            self.reply(f.read_bytes(), "text/plain; charset=utf-8")
+        elif u.path == "/vergaderingen":
+            self.reply(Path(__file__).with_name("vergaderingen.html").read_bytes(), "text/html; charset=utf-8")
+        elif u.path == "/transcripten.zip":
             buf = io.BytesIO()
             namen = set()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z, db() as c:
@@ -265,10 +302,47 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
 
     def do_POST(self):
-        action = {"/api/start": running.set, "/api/pause": running.clear}.get(self.path)
+        u = urlparse(self.path)
+        if u.path == "/api/vergaderingen":
+            return self.upload(parse_qs(u.query))
+        action = {"/api/start": running.set, "/api/pause": running.clear}.get(u.path)
         if not action:
             return self.send_error(404)
         action()
+        self.reply("{}", "application/json")
+
+    def upload(self, q):
+        """Audio komt in stukken binnen (Cloudflare laat max 100 MB per request door).
+        Eerste stuk: offset=0, naam, taal -> id. Volgende: id, offset. Laatste ook: klaar=1."""
+        offset = int(q.get("offset", ["0"])[0])
+        if offset == 0:
+            naam = re.sub(r"[^\w .,()-]", "", q.get("naam", [""])[0])[-120:].strip() or "audio"
+            id = f"{int(time.time() * 1000)}-{q.get('taal', ['nl'])[0]} {naam}"
+        else:
+            id = q.get("id", [""])[0]
+        part = UPLOADS / f"{id}.part"
+        if not ID.fullmatch(id) or offset != (part.stat().st_size if part.exists() else 0):
+            return self.send_error(400)
+        n = int(self.headers.get("Content-Length", 0))
+        with open(part, "ab") as f:
+            while n > 0 and (chunk := self.rfile.read(min(n, 1 << 20))):
+                f.write(chunk)
+                n -= len(chunk)
+        if n:
+            return self.send_error(400)  # verbinding halverwege weggevallen
+        if q.get("klaar"):
+            part.rename(UPLOADS / id)
+            threading.Thread(target=transcribe_upload, args=(id,), daemon=True).start()
+        self.reply(json.dumps({"id": id}), "application/json")
+
+    def do_DELETE(self):
+        u = urlparse(self.path)
+        id = parse_qs(u.query).get("id", [""])[0]
+        if u.path != "/api/vergaderingen" or not ID.fullmatch(id) or uploads.get(id, {}).get("status") == "bezig":
+            return self.send_error(400)
+        uploads.pop(id, None)
+        for f in (VERG / f"{id}.txt", UPLOADS / id):
+            f.unlink(missing_ok=True)
         self.reply("{}", "application/json")
 
     def reply(self, body, ctype):
@@ -288,5 +362,10 @@ if __name__ == "__main__":
     threading.Thread(target=worker, daemon=True).start()
     for dev in ["GPU", "CPU"] if CPU_THREADS else ["GPU"]:
         threading.Thread(target=verwerker, args=(dev,), daemon=True).start()
+    for f in list(UPLOADS.iterdir()):  # na een herstart: halve uploads weg, onafgemaakte transcripties opnieuw
+        if f.name.endswith((".part", ".16k.wav")):
+            f.unlink()
+        else:
+            threading.Thread(target=transcribe_upload, args=(f.name,), daemon=True).start()
     print("Voortgang op http://localhost:8080", flush=True)
     ThreadingHTTPServer(("", 8080), Handler).serve_forever()
