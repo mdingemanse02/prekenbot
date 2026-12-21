@@ -12,6 +12,7 @@
   h1 { font-size:18px; margin:0; flex:1; }
   a.btn { color:inherit; text-decoration:none; }
   button, a.btn, select { font:inherit; padding:7px 16px; border-radius:6px; border:1px solid var(--line); background:var(--card); cursor:pointer; }
+  a.klein, button.klein { padding:3px 10px; font-size:13px; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   main { max-width:900px; margin:0 auto; padding:24px; display:grid; gap:12px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
@@ -35,7 +36,7 @@
 <body>
 <header>
   <h1>Vergaderingen transcriberen</h1>
-  <a class="btn" href="/">Prekenbot</a>
+  <a class="btn klein" href="/prekenbot">Prekenbot</a>
 </header>
 <main>
   <form id="form" class="card">
@@ -62,8 +63,6 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pct = n => Math.max(0, Math.min(100, n || 0)).toFixed(0);
-const naam = id => id.slice(id.indexOf(' ') + 1);
-const txtNaam = id => naam(id).replace(/\.[^.]+$/, '') + '.txt';
 const tekstUrl = id => '/api/tekst?id=' + encodeURIComponent(id);
 const CHUNK = 16 * 2**20;  // ruim onder Cloudflares limiet van 100 MB per request
 let lijst = [], bezig = {}, n = 0, vorige = '';
@@ -101,14 +100,14 @@ async function upload(f, taal) {
 function item(id, s) {
   const datum = new Date(parseInt(id)).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'});
   const knoppen = s.status === 'klaar'
-    ? `<button data-act="bekijk">Bekijken</button><a class="btn" href="${tekstUrl(id)}" download="${esc(txtNaam(id))}">Download .txt</a>`
+    ? `<button data-act="bekijk">Bekijken</button><a class="btn" href="${tekstUrl(id)}" download="${esc(s.titel)}.txt">Download .txt</a>`
     : '';
   const wis = s.status !== 'bezig' ? `<button data-act="wis">Verwijderen</button>` : '';
   const voortgang = s.status === 'bezig' ? `
     <div class="label"><span>${s.wacht ? 'Wacht op de videokaart (prekenbot gebruikt hem)' : s.proc ? 'Transcriberen' : 'Voorbereiden'}</span><span>${pct(s.proc)}%</span></div>
     <div class="bar"><div style="width:${pct(s.proc)}%"></div></div>` : '';
   return `<article class="card" data-id="${esc(id)}">
-    <div class="row"><div class="naam">${esc(naam(id))} <div class="meta">${datum}</div></div>${knoppen}${wis}</div>
+    <div class="row"><div class="naam">${esc(s.titel)} <button class="klein" data-act="hernoem" title="Titel aanpassen" aria-label="Titel aanpassen">✎</button><div class="meta">${datum}</div></div>${knoppen}${wis}</div>
     ${voortgang}
     ${s.status === 'fout' ? `<div class="err">Fout: ${esc(s.fout)}</div>` : ''}
   </article>`;
@@ -131,14 +130,21 @@ $('lijst').onclick = async e => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
   const id = b.closest('[data-id]').dataset.id;
+  const titel = lijst.find(s => s.id === id).titel;
   if (b.dataset.act === 'bekijk') {
-    $('vtitel').textContent = naam(id);
+    $('vtitel').textContent = titel;
     $('vdl').href = tekstUrl(id);
-    $('vdl').download = txtNaam(id);
+    $('vdl').download = titel + '.txt';
     $('vtekst').value = 'Laden…';
     $('viewer').showModal();
     $('vtekst').value = await (await fetch(tekstUrl(id))).text();
-  } else if (confirm(`${naam(id)} verwijderen?`)) {
+  } else if (b.dataset.act === 'hernoem') {
+    const nieuw = prompt('Titel (leeg = bestandsnaam)', titel);
+    if (nieuw === null) return;
+    const r = await fetch('/api/titel?id=' + encodeURIComponent(id), {method: 'POST', body: nieuw});
+    if (!r.ok) alert('Titel aanpassen mislukt');
+    refresh();
+  } else if (confirm(`${titel} verwijderen?`)) {
     await fetch('/api/vergaderingen?id=' + encodeURIComponent(id), {method: 'DELETE'});
     refresh();
   }

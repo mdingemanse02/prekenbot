@@ -40,6 +40,7 @@ with db() as c:
         video_id TEXT PRIMARY KEY, titel TEXT, datum TEXT, dominee TEXT, preektekst TEXT,
         lengte_min REAL, start_s REAL, eind_s REAL, audio_pad TEXT,
         status TEXT, fout TEXT)""")  # status: nieuw | fout | klaar | skip (niet uit YEAR)
+    c.execute("CREATE TABLE IF NOT EXISTS titels(id TEXT PRIMARY KEY, titel TEXT)")  # eigen titels van uploads; geen rij = bestandsnaam
 
 
 def whisper_model():
@@ -275,15 +276,18 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/vergaderingen":
             rows = dict(uploads)
             rows.update((f.stem, {"status": "klaar"}) for f in VERG.glob("*.txt"))
-            self.reply(json.dumps([{"id": k, **v} for k, v in sorted(rows.items(), reverse=True)]), "application/json")
+            with db() as c:
+                titels = dict(c.execute("SELECT id, titel FROM titels").fetchall())
+            self.reply(json.dumps([{"id": k, "titel": titels.get(k) or Path(k.split(" ", 1)[1]).stem, **v}
+                                   for k, v in sorted(rows.items(), reverse=True)]), "application/json")
         elif u.path == "/api/tekst":
             id = parse_qs(u.query).get("id", [""])[0]
             f = VERG / f"{id}.txt"
             if not ID.fullmatch(id) or not f.exists():
                 return self.send_error(404)
             self.reply(f.read_bytes(), "text/plain; charset=utf-8")
-        elif u.path == "/vergaderingen":
-            self.reply(Path(__file__).with_name("vergaderingen.html").read_bytes(), "text/html; charset=utf-8")
+        elif u.path == "/prekenbot":
+            self.reply(Path(__file__).with_name("prekenbot.html").read_bytes(), "text/html; charset=utf-8")
         elif u.path == "/transcripten.zip":
             buf = io.BytesIO()
             namen = set()
@@ -299,12 +303,14 @@ class Handler(BaseHTTPRequestHandler):
                         z.writestr(f"{naam}.txt", titel + "\n\n" + "\n".join(regels))
             self.reply(buf.getvalue(), "application/zip")
         else:
-            self.reply(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
+            self.reply(Path(__file__).with_name("vergaderingen.html").read_bytes(), "text/html; charset=utf-8")
 
     def do_POST(self):
         u = urlparse(self.path)
         if u.path == "/api/vergaderingen":
             return self.upload(parse_qs(u.query))
+        if u.path == "/api/titel":
+            return self.hernoem(parse_qs(u.query).get("id", [""])[0])
         action = {"/api/start": running.set, "/api/pause": running.clear}.get(u.path)
         if not action:
             return self.send_error(404)
@@ -335,6 +341,16 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=transcribe_upload, args=(id,), daemon=True).start()
         self.reply(json.dumps({"id": id}), "application/json")
 
+    def hernoem(self, id):
+        """Body = de nieuwe titel; leeg = terug naar de bestandsnaam."""
+        body = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 800))
+        titel = " ".join(body.decode("utf-8", "ignore").split())[:200]
+        if not ID.fullmatch(id) or not (id in uploads or (VERG / f"{id}.txt").exists()):
+            return self.send_error(404)
+        with db() as c:
+            c.execute("INSERT OR REPLACE INTO titels VALUES(?,?)", (id, titel))
+        self.reply("{}", "application/json")
+
     def do_DELETE(self):
         u = urlparse(self.path)
         id = parse_qs(u.query).get("id", [""])[0]
@@ -343,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
         uploads.pop(id, None)
         for f in (VERG / f"{id}.txt", UPLOADS / id):
             f.unlink(missing_ok=True)
+        with db() as c:
+            c.execute("DELETE FROM titels WHERE id=?", (id,))
         self.reply("{}", "application/json")
 
     def reply(self, body, ctype):

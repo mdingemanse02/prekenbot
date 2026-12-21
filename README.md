@@ -11,7 +11,7 @@ cp .env.example .env        # vul OLLAMA_API_KEY in (ollama.com/settings/keys)
 docker compose up -d --build
 ```
 
-Open <http://localhost:8585> en druk op **Start**. Na een herstart staat hij op pauze.
+Open <http://localhost:8585/prekenbot> (of de knop **Prekenbot** op de beginpagina) en druk op **Start**. Na een herstart staat hij op pauze.
 
 ### Portainer
 
@@ -28,8 +28,9 @@ Cloudflare Access-applicatie op dezelfde hostname voor (Access → Applications,
 
 ## Vergaderingen transcriberen
 
-Op <http://localhost:8585/vergaderingen> upload je zelf audio (alles wat ffmpeg leest: m4a, mp3, wav, ogg, video, ...).
+Op <http://localhost:8585> upload je zelf audio (alles wat ffmpeg leest: m4a, mp3, wav, ogg, video, ...).
 Die gaat door dezelfde Whisper op de videokaart en komt terug als tekst met tijdstempels, om te bekijken, kopiëren of als `.txt` te downloaden.
+Met ✎ pas je de titel aan (standaard de bestandsnaam); de download heet dan ook zo.
 Uploads gaan in stukken van 16 MB, dus ook grote bestanden komen door de Cloudflare-tunnel. Er draait één Whisper per apparaat:
 is de GPU-whisper van de prekenbot een dienst aan het transcriberen, dan wacht de upload tot die klaar is (en andersom).
 Na een herstart gaan onafgemaakte transcripties vanzelf verder. Ook hier geldt: zonder Cloudflare Access kan iedereen met de URL de teksten lezen.
@@ -42,6 +43,7 @@ Na een herstart gaan onafgemaakte transcripties vanzelf verder. Ook hier geldt: 
 | `preken/` | alleen de preek, `<datum>_<video_id>.m4a` |
 | `audio/` | volledige diensten |
 | `transcripts/` | Whisper-segmenten per dienst (`[start, eind, tekst]`), worden nooit opnieuw gemaakt |
+| `preken.db` | tabel `titels`: aangepaste titels van geüploade audio (`id`, `titel`) |
 | `models/` | Whisper-model (~3 GB, eenmalig gedownload) |
 | `vergaderingen/` | teksten van geüploade audio, `<ms>-<taal> <bestandsnaam>.txt` |
 | `uploads/` | geüploade audio tot de transcriptie klaar is, daarna verwijderd |

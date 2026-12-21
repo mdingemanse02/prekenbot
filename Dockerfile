@@ -14,7 +14,7 @@ COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 RUN pip install --no-cache-dir "yt-dlp[default]"
 ENV PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY app.py index.html vergaderingen.html ./
+COPY app.py prekenbot.html vergaderingen.html ./
 EXPOSE 8080
 # YouTube breekt oude yt-dlp-versies regelmatig: bij elke start bijwerken
 CMD ["sh", "-c", "pip install -qU --no-cache-dir 'yt-dlp[default]'; exec python app.py"]

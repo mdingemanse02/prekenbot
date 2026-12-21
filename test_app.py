@@ -49,9 +49,21 @@ for _ in range(50):
     if lijst and lijst[0]["status"] != "bezig":
         break
     time.sleep(0.1)
-assert lijst == [{"id": uid, "status": "klaar"}], lijst
+assert lijst == [{"id": uid, "titel": "..vergé", "status": "klaar"}], lijst
 assert call(f"/api/tekst?id={quote(uid)}", method="GET").decode() == "[00:00:00] hallo en False"
 assert not (app.UPLOADS / uid).exists()
+
+# titel aanpassen (ook tekens die niet in een bestandsnaam kunnen), leeg = terug naar de bestandsnaam
+for nieuw, verwacht in [(" Overleg 12.30: Q1/Q2\n", "Overleg 12.30: Q1/Q2"), ("", "..vergé"), ("é" * 500, "é" * 200)]:
+    call(f"/api/titel?id={quote(uid)}", nieuw.encode())
+    assert json.loads(call("/api/vergaderingen", method="GET"))[0]["titel"] == verwacht
+try:
+    call("/api/titel?id=1-nl%20bestaatniet", b"x")
+    raise AssertionError("onbekend id geaccepteerd")
+except urllib.error.HTTPError as e:
+    assert e.code == 404
+assert b"<h1>Vergaderingen transcriberen" in call("/", method="GET") and b"<h1>Prekenbot" in call("/prekenbot", method="GET")
 call(f"/api/vergaderingen?id={quote(uid)}", method="DELETE")
+assert not app.db().execute("SELECT * FROM titels").fetchall()
 assert json.loads(call("/api/vergaderingen", method="GET")) == []
 print("ok")
